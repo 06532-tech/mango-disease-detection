@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ระบบวิเคราะห์โรคใบมะม่วง</title>
+    
+    <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;600&family=Mali:wght@400;600&display=swap" rel="stylesheet">
+
+    <style>
+        body {
+            font-family: "Kanit", sans-serif;
+            background: linear-gradient(135deg, #f0fdf4, #dcfce7);
+            margin: 0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+        }
+
+        .card {
+            background: white;
+            width: 90%;
+            max-width: 450px;
+            padding: 30px;
+            border-radius: 24px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.05);
+            text-align: center;
+        }
+
+        h1 {
+            font-family: "Mali", cursive;
+            color: #166534;
+            margin-bottom: 8px;
+        }
+
+        #loading-status {
+            font-size: 14px;
+            color: #92400e;
+            background: #fef3c7;
+            padding: 4px 12px;
+            border-radius: 20px;
+            display: inline-block;
+            margin-bottom: 20px;
+            font-weight: bold;
+        }
+
+        .upload-area {
+            border: 2px dashed #bbf7d0;
+            padding: 20px;
+            border-radius: 16px;
+            background: #f8fafc;
+            cursor: pointer;
+            transition: 0.3s;
+        }
+
+        .upload-area:hover {
+            border-color: #4ade80;
+            background: #f0fdf4;
+        }
+
+        .btn-upload {
+            background: #22c55e;
+            color: white;
+            padding: 12px 24px;
+            border-radius: 12px;
+            font-family: "Mali", cursive;
+            font-weight: 600;
+            display: inline-block;
+            margin-top: 10px;
+        }
+
+        #preview-img {
+            width: 100%;
+            max-height: 250px;
+            object-fit: contain;
+            margin-top: 20px;
+            border-radius: 12px;
+            display: none;
+            border: 1px solid #ddd;
+        }
+
+        .result-section {
+            margin-top: 24px;
+            text-align: left;
+            border-top: 1px solid #f1f5f9;
+            padding-top: 20px;
+        }
+
+        .result-title {
+            font-weight: 600;
+            color: #166534;
+            font-size: 18px;
+        }
+
+        .info-box {
+            background: #f0fdf4;
+            border-left: 4px solid #22c55e;
+            padding: 12px;
+            margin-top: 10px;
+            font-size: 14px;
+            color: #1e3a8a;
+            display: none;
+            line-height: 1.6;
+        }
+    </style>
+</head>
+<body>
+
+<div class="card">
+    <h1>🍃 ตรวจโรคใบมะม่วง</h1>
+    <div id="loading-status">⌛ กำลังโหลดระบบ AI...</div>
+
+    <div class="upload-area" onclick="document.getElementById('file-input').click()">
+        <p style="margin:0; color:#64748b;">กดเพื่อเลือกรูปภาพใบมะม่วง</p>
+        <div class="btn-upload">เลือกรูปภาพ</div>
+    </div>
+    
+    <input type="file" id="file-input" accept="image/*" style="display:none">
+
+    <img id="preview-img">
+
+    <div class="result-section">
+        <div class="result-title">🔎 ผลการวิเคราะห์:</div>
+        <p id="prediction-text" style="color:#64748b;">รอการเลือกรูปภาพ...</p>
+        <div id="info-box" class="info-box"></div>
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@latest/dist/teachablemachine-image.min.js"></script>
+
+<script>
+    // ระบุ Path ของโมเดล (เช็คชื่อโฟลเดอร์ให้ตรงนะครับ)
+    const MODEL_PATH = "./model/";
+    
+    let model, isModelReady = false;
+
+    const diseaseGuide = {
+        "ใบมะม่วงปกติ": "ใบสมบูรณ์ดี ดูแลบำรุงตามปกติครับ",
+        "โรคแอนแทรคโนส บนใบมะม่วง": "อาการ: มีจุดดำขยายกว้าง | วิธีแก้: ตัดใบออกและพ่นสารกันเชื้อรา",
+        "โรคใบไหม้ บนใบมะม่วง": "อาการ: ปลายใบแห้งน้ำตาล | วิธีแก้: ลดน้ำโดนใบ พ่นสารแมนโคเซ็บ",
+        "โรคราแป้ง บนใบมะม่วง": "อาการ: มีผงขาวคล้ายแป้ง | วิธีแก้: พ่นกำมะถันผงในช่วงแดดอ่อน",
+        "โรคซูตี้โมลด์": "อาการ: คราบเขม่าดำ | วิธีแก้: กำจัดเพลี้ยและฉีดล้างคราบดำ",
+        "โรคสนิมเหล็ก บนใบมะม่วง": "อาการ: จุดนูนส้มใต้ใบ | วิธีแก้: ตัดแต่งทรงพุ่มให้แสงแดดส่องถึง",
+        "โรคบั่วปม บนใบมะม่วง": "อาการ: ใบเป็นปุ่มปมขรุขระ | วิธีแก้: เก็บใบทำลายนอกสวน"
+    };
+
+    // ฟังก์ชันโหลดโมเดล
+    async function init() {
+        try {
+            const modelURL = MODEL_PATH + "model.json";
+            const metadataURL = MODEL_PATH + "metadata.json";
+            
+            // ใช้ชื่อเต็มของ Library เพื่อเลี่ยงปัญหา Error
+            model = await tmImage.load(modelURL, metadataURL);
+            isModelReady = true;
+            
+            document.getElementById("loading-status").innerHTML = "✅ ระบบ AI พร้อมทำงาน";
+            document.getElementById("loading-status").style.background = "#dcfce7";
+            document.getElementById("loading-status").style.color = "#166534";
+        } catch (e) {
+            console.error(e);
+            document.getElementById("loading-status").innerHTML = "❌ โหลดระบบไม่สำเร็จ (เช็คไฟล์ในโฟลเดอร์ model)";
+            document.getElementById("loading-status").style.background = "#fee2e2";
+            document.getElementById("loading-status").style.color = "#991b1b";
+        }
+    }
+
+    // เริ่มทำงานเมื่อโหลด Library เสร็จ
+    window.onload = init;
+
+    const fileInput = document.getElementById('file-input');
+    const previewImg = document.getElementById('preview-img');
+    const predictionText = document.getElementById('prediction-text');
+    const infoBox = document.getElementById('info-box');
+
+    fileInput.onchange = (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+            previewImg.src = ev.target.result;
+            previewImg.style.display = "block";
+        };
+        reader.readAsDataURL(file);
+
+        previewImg.onload = async () => {
+            if (!isModelReady) {
+                alert("กรุณารอระบบโหลด AI สักครู่ครับ");
+                return;
+            }
+
+            predictionText.innerHTML = "⌛ กำลังประมวลผล...";
+            infoBox.style.display = "none";
+
+            const prediction = await model.predict(previewImg);
+            prediction.sort((a, b) => b.probability - a.probability);
+            const res = prediction[0];
+
+            if (res.probability > 0.4) {
+                predictionText.innerHTML = `ตรวจพบ: <b>${res.className}</b> (${(res.probability * 100).toFixed(1)}%)`;
+                infoBox.innerHTML = diseaseGuide[res.className] || "ไม่มีข้อมูลในระบบ";
+                infoBox.style.display = "block";
+            } else {
+                predictionText.innerHTML = "❓ ไม่สามารถระบุได้ชัดเจน";
+            }
+        };
+    };
+</script>
+
+</body>
+</html>
